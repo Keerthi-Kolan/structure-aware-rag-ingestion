@@ -31,4 +31,5 @@ build/
 
 ### VS Code ###
 .vscode/
+src/main/resources/knowledge/how_llms_work.pdf
 .env
