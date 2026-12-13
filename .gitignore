@@ -33,3 +33,5 @@ build/
 .vscode/
 src/main/resources/knowledge/how_llms_work.pdf
 .env
+
+docs/DEVLOG.md
