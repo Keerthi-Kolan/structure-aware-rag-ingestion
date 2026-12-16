@@ -219,6 +219,70 @@ class StructuredPipelineTest {
         }
     }
 
+    // --- fix D: caption tagging ----------------------------------------------------------------
+
+    @Test
+    void figureCaptionTagged() {
+        List<Document> chunks = chunkText(
+                "Fig 2. Intention to Leave across groups. " + sentences("Caption sentence", 3));
+
+        assertEquals("caption", chunks.get(0).getMetadata().get("type"), chunks.get(0).getText());
+    }
+
+    @Test
+    void tableCaptionTagged() {
+        List<Document> chunks = chunkText(
+                "Table 3. Working conditions, job stress and mental health by group. "
+                        + sentences("Caption sentence", 3));
+
+        assertEquals("caption", chunks.get(0).getMetadata().get("type"), chunks.get(0).getText());
+    }
+
+    @Test
+    void referencesWinsOverCaption() {
+        Document citation = new Document("Fig 1. in Smith J, Brown K. Work stress in hospital nurses. 2020.",
+                Map.of("section", "references", "type", "references"));
+
+        List<Document> tagged = StructuredPipeline.tagCaptions(List.of(citation));
+
+        assertEquals("references", tagged.get(0).getMetadata().get("type"));
+    }
+
+    // --- fix D.2: split at captions before chunking --------------------------------------------
+
+    /** Body, a mid-text caption, more body. Each part has 20+ words so none is merged away. */
+    private static final String MID_TEXT_CAPTION = sentences("Body sentence", 3)
+            + " Fig 2. Intention to Leave across groups. " + sentences("More body", 3);
+
+    @Test
+    void captionSplitsCreateChunkBoundary() {
+        List<Document> chunks = chunkText(MID_TEXT_CAPTION);
+
+        assertTrue(chunks.stream().anyMatch(c -> c.getText().startsWith("Fig 2.")),
+                "no chunk starts with the caption: " + chunks.stream().map(Document::getText).toList());
+    }
+
+    @Test
+    void captionChunkTagged() {
+        Document caption = chunkText(MID_TEXT_CAPTION).stream()
+                .filter(c -> c.getText().startsWith("Fig 2.")).findFirst().orElseThrow();
+
+        assertEquals("caption", caption.getMetadata().get("type"));
+    }
+
+    @Test
+    void shortPieceMergesIntoPreviousChunk() {
+        String raw = sentences("Body sentence", 3)
+                + " Table 1. Short caption. "                       // under 20 words
+                + "Fig 2. Intention to Leave across groups. " + sentences("More body", 3);
+
+        List<Document> chunks = chunkText(raw);
+
+        assertTrue(chunks.get(0).getText().endsWith("Table 1. Short caption."), chunks.get(0).getText());
+        assertTrue(chunks.get(1).getText().startsWith("Fig 2."), chunks.get(1).getText());
+        assertEquals("body", chunks.get(0).getMetadata().get("type"));
+    }
+
     private static List<Document> chunkText(String raw) {
         return new StructuredPipeline().chunkText(raw, Map.of());
     }

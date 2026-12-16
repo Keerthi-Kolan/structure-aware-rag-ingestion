@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -33,7 +34,7 @@ import java.util.regex.Pattern;
 public class StructuredPipeline implements IngestionPipeline {
 
     private static final int CHUNK_SIZE = 100;          // tokens per chunk (~75 words)
-    private static final int MIN_WORDS_PER_CHUNK = 20;  // drop headers / scraps
+    private static final int MIN_WORDS_PER_CHUNK = 20;  // shorter pieces merge into the previous chunk
 
     private static final double FURNITURE_MIN_PAGE_RATIO = 0.60;
     private static final int    FURNITURE_MIN_PAGES      = 3;
@@ -81,14 +82,60 @@ public class StructuredPipeline implements IngestionPipeline {
      */
     List<Document> chunkText(String rawText, Map<String, Object> metadata) {
         CleanedText cleaned = cleanWithHeadings(rawText);
-        return tagSections(split(new Document(cleaned.text(), metadata)), cleaned.headings(), cleaned.text());
+
+        // Fix D.2: split at caption markers first, so every caption starts its own chunk.
+        List<Document> pieces = new ArrayList<>();
+        for (String segment : splitAtCaptions(cleaned.text())) {
+            pieces.addAll(splitter.apply(List.of(new Document(segment, metadata))));
+        }
+        List<Document> chunks = mergeShortChunks(pieces);
+        return tagCaptions(tagSections(chunks, cleaned.headings(), cleaned.text()));
     }
 
-    /** Splits into ~100-token chunks (fix B.3: sentence-boundary cuts), drops scraps under 20 words. */
+    /** Splits into ~100-token chunks (fix B.3: sentence-boundary cuts), then merges short pieces. */
     List<Document> split(Document doc) {
-        return splitter.apply(List.of(doc)).stream()
-                .filter(chunk -> wordCount(chunk.getText()) >= MIN_WORDS_PER_CHUNK)
-                .toList();
+        return mergeShortChunks(splitter.apply(List.of(doc)));
+    }
+
+    /** "Fig 2. ", "Figure 10. ", "Table 3. " anywhere in the text (case-sensitive). */
+    private static final Pattern CAPTION_MARKER = Pattern.compile("\\b(?:Fig|Figure|Table) \\d+\\. ");
+
+    /** Cuts the text just before every caption marker. Pieces are stripped; empty ones dropped. */
+    static List<String> splitAtCaptions(String text) {
+        List<String> segments = new ArrayList<>();
+        Matcher marker = CAPTION_MARKER.matcher(text);
+        int start = 0;
+        while (marker.find()) {
+            addIfNotBlank(segments, text.substring(start, marker.start()));
+            start = marker.start();
+        }
+        addIfNotBlank(segments, text.substring(start));
+        return segments;
+    }
+
+    private static void addIfNotBlank(List<String> segments, String segment) {
+        if (!segment.isBlank()) {
+            segments.add(segment.strip());
+        }
+    }
+
+    /**
+     * A chunk under 20 words is appended to the END of the previous chunk (so a short fragment
+     * before a caption joins the body before it, not the caption). With no previous chunk, it is
+     * kept as it is. Nothing is dropped.
+     */
+    static List<Document> mergeShortChunks(List<Document> chunks) {
+        List<Document> merged = new ArrayList<>(chunks.size());
+        for (Document chunk : chunks) {
+            if (wordCount(chunk.getText()) < MIN_WORDS_PER_CHUNK && !merged.isEmpty()) {
+                Document previous = merged.remove(merged.size() - 1);
+                merged.add(new Document(previous.getId(),
+                        previous.getText() + " " + chunk.getText(), previous.getMetadata()));
+            } else {
+                merged.add(chunk);
+            }
+        }
+        return merged;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -180,6 +227,34 @@ public class StructuredPipeline implements IngestionPipeline {
             section = heading.section();
         }
         return section;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Fix D: caption tagging. Runs after fix C; metadata only, nothing is filtered.
+    // ---------------------------------------------------------------------------------------------
+
+    /** "Fig 2.", "Figure 10 ", "Table 3." at the start of the chunk (case-insensitive). */
+    private static final Pattern CAPTION_START =
+            Pattern.compile("^\\s*(?:fig|figure|table)\\s+\\d+[.\\s]", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Sets type="caption" on chunks that start with a figure/table caption marker. A chunk
+     * already tagged "references" keeps that tag. Long chunks still count: the caption may run
+     * into body text.
+     */
+    static List<Document> tagCaptions(List<Document> chunks) {
+        List<Document> tagged = new ArrayList<>(chunks.size());
+        for (Document chunk : chunks) {
+            boolean isReference = "references".equals(chunk.getMetadata().get("type"));
+            if (isReference || !CAPTION_START.matcher(chunk.getText()).find()) {
+                tagged.add(chunk);
+                continue;
+            }
+            Map<String, Object> metadata = new HashMap<>(chunk.getMetadata());
+            metadata.put("type", "caption");
+            tagged.add(new Document(chunk.getId(), chunk.getText(), metadata));
+        }
+        return tagged;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -524,7 +599,7 @@ public class StructuredPipeline implements IngestionPipeline {
         return text.replaceAll("\\s+", " ").trim();
     }
 
-    private int wordCount(String text) {
+    private static int wordCount(String text) {
         return text.split("\\s+").length;
     }
 }
