@@ -1,0 +1,12 @@
+[
+  {"id":"q01","question":"What is the main objective of this study?","evidence":"vary across professional groups, working hours, and job levels within hospitals","section":"abstract"},
+  {"id":"q02","question":"How many hospital employees were analyzed and what proportion were female?","evidence":"data from 406 employees (66% female)","section":"abstract"},
+  {"id":"q03","question":"What does the SEEGEN acronym stand for in German?","evidence":"SEElische Gesundheit am Arbeitsplatz KrankeNhaus","section":"methods"},
+  {"id":"q04","question":"During what period was baseline data collected?","evidence":"01 December 2019 and 31 January 2020","section":"methods"},
+  {"id":"q05","question":"Give an example item from the Irritation Scale used in the study.","evidence":"I have difficulty relaxing after work","section":"methods"},
+  {"id":"q06","question":"Which statistical software was used for the analyses?","evidence":"IBM SPSS statistics 29","section":"methods"},
+  {"id":"q07","question":"How many hospital employees were potentially eligible for participation?","evidence":"N = 5654 potentially eligible hospital employees","section":"results"},
+  {"id":"q08","question":"Which professional group reported the highest effort-reward imbalance?","evidence":"nurses reported the highest effort–reward imbalance","section":"discussion"},
+  {"id":"q09","question":"What share of hospital staff in Germany are employed part-time?","evidence":"42% of hospital staff in Germany are employed part-time","section":"discussion"},
+  {"id":"q10","question":"What selection bias does the paper acknowledge in its limitations?","evidence":"selection bias regarding those participants most interested in mental health","section":"discussion"}
+]
