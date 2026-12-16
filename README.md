@@ -1,32 +1,49 @@
-## Evaluation
+# Structure-Aware RAG Ingestion
 
-A small harness scores both pipelines on 10 questions written by hand against
-one PLOS research article. Each question has a short evidence phrase pulled
-from the paper; a chunk counts as a hit if it contains that phrase
-(case-insensitive, dash and whitespace normalised).
+A Spring-Boot ingestion pipeline that cleans and structures real-world PDFs
+before indexing them in Pinecone, with a small harness that scores it
+against a plain-chunking baseline on hand-written questions.
 
-Questions live at src/test/resources/eval/questions.json. Two metrics are
-reported: Recall@5 (fraction of questions whose correct chunk is in the top-5
-retrieved) and MRR (mean reciprocal rank over all questions, misses scored
-as zero).
+Baseline is PDFBox + Spring AI's token splitter on the raw text, no cleaning.
+Structured is a sequence of small fixes, each shipped with unit tests:
 
-First run, same embedder and the same question set:
+- **A** removes repeating page headers, footers and numbering.
+- **B.1** repairs hyphens broken at line ends using the document's own vocabulary.
+- **B.2** rejoins sentences split across page breaks.
+- **B.3** chunks at sentence boundaries.
+- **C** tags each chunk with its section; retrieval excludes `references`.
+- **D** pre-splits text at figure and table captions so they get their own chunks.
+
+Results are being validated under a tighter evaluation protocol (normalized
+substring matching, per-fix ablation, held-out second paper). Numbers will
+go in once the methodology is settled.
+
+## Limitations
+
+- Current eval is small and drawn from the same paper the fixes were developed on.
+- Ground truth is substring match on an evidence phrase; it rewards finding the right chunk, not the generated answer.
+- Tables are indexed as text, not structured rows (fix E).
+- One embedder (Gemini), one vector store (Pinecone), one language.
+- The PDF is gitignored; drop any PLOS-style paper into `src/main/resources/knowledge/`.
+
+## Run
+
+Requires JDK 21, Pinecone and Gemini API keys, a PDF in the knowledge folder.
 
 ```
-                    baseline    structured
-Recall@5              0.40         0.70
-MRR                   0.12         0.63
+./mvnw spring-boot:run
+curl "http://localhost:8080/api/ingest?pipeline=baseline"
+curl "http://localhost:8080/api/ingest?pipeline=structured"
+./mvnw test -Dtest=EvalHarnessTest
 ```
 
-Three questions missed on both pipelines (q01, q07, q08). All three ask
-about long, dense paragraphs, which sentence-boundary chunking (next fix)
-should help with.
+## Code
 
-Ten questions is a starting point, not a final number. The plan is to grow
-to 30 on this paper plus 20 on a second paper that was not touched during
-development, before any formal claim.
-
-Run it:
-
-    ./mvnw test -Dtest=EvalHarnessTest       # macOS, Linux
-    .\mvnw.cmd test -Dtest=EvalHarnessTest   # Windows
+| Path                               | What it does                    |
+| ---------------------------------- | ------------------------------- |
+| ingestion/BaselinePipeline.java    | Token splitter, no cleaning     |
+| ingestion/StructuredPipeline.java  | Fixes A, B.1-3, C, D            |
+| ingestion/IngestionService.java    | Clear namespace, batch, upsert  |
+| chat/ChatService.java              | Retrieval with reference filter |
+| eval/EvalHarness.java              | Scores one namespace            |
+| eval/EvalHarnessTest.java          | Prints the comparison table     |
