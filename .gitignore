@@ -31,7 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
-src/main/resources/knowledge/how_llms_work.pdf
 .env
 
 docs/DEVLOG.md
+CLAUDE.md
+eval-data/
+src/main/resources/knowledge/
+.claude/

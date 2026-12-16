@@ -46,27 +46,50 @@ public class IngestionService {
 
     public record IngestionResult(String pipeline, String namespace, List<String> files, int chunks) {}
 
-    public IngestionResult ingest(Pipeline pipeline) throws InterruptedException {
-        IngestionPipeline impl = pipelines.get(pipeline);
-        if (impl == null) {
-            throw new IllegalStateException("No IngestionPipeline bean for " + pipeline);
-        }
+    public record PreviewChunk(int index, String text) {}
 
+    public record PreviewResult(String pipeline, int chunkCount, List<PreviewChunk> chunks) {}
+
+    public IngestionResult ingest(Pipeline pipeline) throws InterruptedException {
         // Chunk first, so a reading error leaves the old vectors untouched.
-        List<Document> chunks = new ArrayList<>();
         List<String> files = new ArrayList<>();
-        for (Resource pdf : documents) {
-            List<Document> fileChunks = impl.chunk(pdf);
-            log.info("[{}] {} -> {} chunks", pipeline, pdf.getFilename(), fileChunks.size());
-            files.add(pdf.getFilename());
-            chunks.addAll(fileChunks);
-        }
+        List<Document> chunks = chunkAll(pipeline, files);
 
         clearNamespace(pipeline.namespace());
         store(chunks, pipeline.namespace());
 
         log.info("[{}] stored {} chunks in namespace '{}'", pipeline, chunks.size(), pipeline.namespace());
         return new IngestionResult(pipeline.name(), pipeline.namespace(), files, chunks.size());
+    }
+
+    /**
+     * Runs the pipeline and returns the chunks without embedding or storing them.
+     * Read-only: no Pinecone calls, no embedding quota used.
+     */
+    public PreviewResult preview(Pipeline pipeline) {
+        List<Document> chunks = chunkAll(pipeline, new ArrayList<>());
+        List<PreviewChunk> preview = new ArrayList<>(chunks.size());
+        for (int i = 0; i < chunks.size(); i++) {
+            preview.add(new PreviewChunk(i, chunks.get(i).getText()));
+        }
+        return new PreviewResult(pipeline.name(), chunks.size(), preview);
+    }
+
+    /** Chunks every PDF in knowledge/ with the given pipeline; adds each file name to {@code files}. */
+    private List<Document> chunkAll(Pipeline pipeline, List<String> files) {
+        IngestionPipeline impl = pipelines.get(pipeline);
+        if (impl == null) {
+            throw new IllegalStateException("No IngestionPipeline bean for " + pipeline);
+        }
+
+        List<Document> chunks = new ArrayList<>();
+        for (Resource pdf : documents) {
+            List<Document> fileChunks = impl.chunk(pdf);
+            log.info("[{}] {} -> {} chunks", pipeline, pdf.getFilename(), fileChunks.size());
+            files.add(pdf.getFilename());
+            chunks.addAll(fileChunks);
+        }
+        return chunks;
     }
 
     /**

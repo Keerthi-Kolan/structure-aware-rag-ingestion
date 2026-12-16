@@ -1,5 +1,6 @@
 package com.kolan.ragingestion.ingestion;
 
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,5 +24,15 @@ public class IngestionController {
     @PostMapping("/ingest")
     public IngestionService.IngestionResult ingest(@RequestParam String pipeline) throws InterruptedException {
         return ingestionService.ingest(Pipeline.fromParam(pipeline));
+    }
+
+    /**
+     * Runs the pipeline and returns its chunks as JSON. No embedding, no Pinecone, no deletes.
+     * Example: GET /api/ingest/preview?pipeline=structured
+     * An unknown pipeline value returns 400.
+     */
+    @GetMapping("/ingest/preview")
+    public IngestionService.PreviewResult preview(@RequestParam String pipeline) {
+        return ingestionService.preview(Pipeline.fromParam(pipeline));
     }
 }
