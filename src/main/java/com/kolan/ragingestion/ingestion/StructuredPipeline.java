@@ -40,8 +40,15 @@ public class StructuredPipeline implements IngestionPipeline {
 
     private static final Logger log = LoggerFactory.getLogger(StructuredPipeline.class);
 
-    private final TokenTextSplitter splitter =
-            TokenTextSplitter.builder().withChunkSize(CHUNK_SIZE).build();
+    // Fix B.3: the splitter cuts at the last '.', '?' or '!' in each 100-token window, and hard-cuts
+    // only when the window has none. By default it uses a boundary only if it is past char 350,
+    // which for ~400-char chunks means almost every cut was a hard cut. 0 = any boundary counts.
+    private static final int MIN_CHARS_BEFORE_SENTENCE_CUT = 0;
+
+    private final TokenTextSplitter splitter = TokenTextSplitter.builder()
+            .withChunkSize(CHUNK_SIZE)
+            .withMinChunkSizeChars(MIN_CHARS_BEFORE_SENTENCE_CUT)
+            .build();
 
     @Override
     public Pipeline id() {
@@ -66,6 +73,11 @@ public class StructuredPipeline implements IngestionPipeline {
         String text = clean(joinPages(repairHyphens(rejoinPages(furniture.pages()))));
         Document doc = new Document(text, Map.of("file_name", pdf.getFilename()));
 
+        return split(doc);
+    }
+
+    /** Splits into ~100-token chunks (fix B.3: sentence-boundary cuts), drops scraps under 20 words. */
+    List<Document> split(Document doc) {
         return splitter.apply(List.of(doc)).stream()
                 .filter(chunk -> wordCount(chunk.getText()) >= MIN_WORDS_PER_CHUNK)
                 .toList();

@@ -4,6 +4,7 @@ import com.kolan.ragingestion.ingestion.StructuredPipeline.FurnitureResult;
 import com.kolan.ragingestion.ingestion.StructuredPipeline.Line;
 import com.kolan.ragingestion.ingestion.StructuredPipeline.Page;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.document.Document;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -127,6 +128,44 @@ class StructuredPipelineTest {
 
         assertTrue(text.contains("high work-related"), text);
         assertFalse(text.contains("work- related"), text);
+    }
+
+    // --- fix B.3: sentence-boundary chunking -------------------------------------------------
+
+    @Test
+    void chunksEndAtSentenceBoundaries() {
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i <= 40; i++) {
+            text.append("Sentence ").append(i)
+                .append(" describes one short finding about hospital staff and their shifts. ");
+        }
+
+        List<String> chunks = split(text.toString());
+
+        assertTrue(chunks.size() > 1, "input should need several chunks");
+        for (String chunk : chunks) {
+            assertTrue(endsAtSentenceEnd(chunk), "chunk does not end at a sentence: " + chunk);
+        }
+    }
+
+    @Test
+    void hardCutWhenSingleSentenceExceedsCap() {
+        String sentence = "the cat sat on the mat and ".repeat(30).strip() + ".";   // ~210 tokens, one '.'
+
+        List<String> chunks = split(sentence);
+
+        assertTrue(chunks.size() >= 2, "a sentence over the cap must be split");
+        assertFalse(endsAtSentenceEnd(chunks.get(0)), "first chunk must be a hard cut: " + chunks.get(0));
+    }
+
+    private static List<String> split(String text) {
+        return new StructuredPipeline().split(new Document(text)).stream().map(Document::getText).toList();
+    }
+
+    private static boolean endsAtSentenceEnd(String chunk) {
+        String s = chunk.stripTrailing();
+        char last = s.charAt(s.length() - 1);
+        return last == '.' || last == '?' || last == '!';
     }
 
     /** Builds one page per list (mid-page positions), then runs B.2, B.1 and the page join. */
