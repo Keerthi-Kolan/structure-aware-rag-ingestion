@@ -168,6 +168,71 @@ class StructuredPipelineTest {
         return last == '.' || last == '?' || last == '!';
     }
 
+    // --- fix C: section detection + References tagging -----------------------------------------
+
+    @Test
+    void chunksGetSectionMetadata() {
+        String raw = "Methods\n" + sentences("Methods sentence", 15) + "\n"
+                + "Results\n" + sentences("Results sentence", 15);
+
+        List<Document> chunks = chunkText(raw);
+
+        assertTrue(chunks.size() >= 2, "input should need several chunks");
+        assertEquals("methods", chunks.get(0).getMetadata().get("section"));
+        assertEquals("results", chunks.get(chunks.size() - 1).getMetadata().get("section"));
+        for (Document chunk : chunks) {
+            String expected = chunk.getText().startsWith("Methods") ? "methods" : "results";
+            assertEquals(expected, chunk.getMetadata().get("section"), chunk.getText());
+        }
+    }
+
+    @Test
+    void referencesChunksAreTagged() {
+        StringBuilder citations = new StringBuilder();
+        for (int i = 1; i <= 20; i++) {
+            citations.append(i).append(". Smith J, Brown K. Work stress in hospital nurses. ")
+                     .append("J Occup Health. 2020;12:345-56.\n");
+        }
+        String raw = "Discussion\n" + sentences("Discussion sentence", 10) + "\n"
+                + "References\n" + citations;
+
+        List<Document> chunks = chunkText(raw);
+
+        List<Document> citationOnly = chunks.stream()
+                .filter(c -> !c.getText().contains("Discussion")).toList();
+        assertFalse(citationOnly.isEmpty(), "expected chunks made only of citations");
+        for (Document chunk : citationOnly) {
+            assertEquals("references", chunk.getMetadata().get("section"), chunk.getText());
+            assertEquals("references", chunk.getMetadata().get("type"), chunk.getText());
+        }
+        assertEquals("body", chunks.get(0).getMetadata().get("type"));
+    }
+
+    @Test
+    void bodyIsDefaultWhenNoHeading() {
+        List<Document> chunks = chunkText(sentences("Plain sentence", 20));
+
+        assertFalse(chunks.isEmpty());
+        for (Document chunk : chunks) {
+            assertEquals("body", chunk.getMetadata().get("section"));
+            assertEquals("body", chunk.getMetadata().get("type"));
+        }
+    }
+
+    private static List<Document> chunkText(String raw) {
+        return new StructuredPipeline().chunkText(raw, Map.of());
+    }
+
+    /** {@code count} sentences on ONE line (too long to look like a heading). */
+    private static String sentences(String prefix, int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= count; i++) {
+            sb.append(prefix).append(' ').append(i)
+              .append(" reports one short finding about hospital staff and their shifts. ");
+        }
+        return sb.toString().strip();
+    }
+
     /** Builds one page per list (mid-page positions), then runs B.2, B.1 and the page join. */
     @SafeVarargs
     private static String stitch(List<String>... pageTexts) {

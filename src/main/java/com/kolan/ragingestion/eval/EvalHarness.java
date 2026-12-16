@@ -1,7 +1,10 @@
 package com.kolan.ragingestion.eval;
 
+import com.kolan.ragingestion.ingestion.Pipeline;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.filter.Filter;
+import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.ai.vectorstore.pinecone.PineconeVectorStore;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
@@ -47,10 +50,16 @@ public class EvalHarness {
         int hits = 0;
         double reciprocalRankSum = 0;
 
+        // Only the structured pipeline tags chunks with "type"; baseline chunks have no such field.
+        boolean excludeReferences = Pipeline.STRUCTURED.namespace().equals(namespace);
+        Filter.Expression noReferences = new FilterExpressionBuilder().ne("type", "references").build();
+
         for (Question q : questions) {
-            List<Document> chunks = vectorStore.similaritySearch(
-                    SearchRequest.builder().query(q.question()).topK(TOP_K).build(),
-                    namespace);
+            SearchRequest.Builder request = SearchRequest.builder().query(q.question()).topK(TOP_K);
+            if (excludeReferences) {
+                request.filterExpression(noReferences);
+            }
+            List<Document> chunks = vectorStore.similaritySearch(request.build(), namespace);
 
             String evidence = normalize(q.evidence());
             Integer hitRank = null;

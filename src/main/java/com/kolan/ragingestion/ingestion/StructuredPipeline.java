@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,10 +71,17 @@ public class StructuredPipeline implements IngestionPipeline {
         }
 
         // Fix B.2 then B.1: both run after furniture removal, so footers can't be glued to body text.
-        String text = clean(joinPages(repairHyphens(rejoinPages(furniture.pages()))));
-        Document doc = new Document(text, Map.of("file_name", pdf.getFilename()));
+        String raw = joinPages(repairHyphens(rejoinPages(furniture.pages())));
+        return chunkText(raw, Map.of("file_name", pdf.getFilename()));
+    }
 
-        return split(doc);
+    /**
+     * Cleans the joined page text, chunks it (fix B.3) and tags each chunk with its section (fix C).
+     * Headings are found on the raw lines first, because cleaning collapses the line breaks.
+     */
+    List<Document> chunkText(String rawText, Map<String, Object> metadata) {
+        CleanedText cleaned = cleanWithHeadings(rawText);
+        return tagSections(split(new Document(cleaned.text(), metadata)), cleaned.headings(), cleaned.text());
     }
 
     /** Splits into ~100-token chunks (fix B.3: sentence-boundary cuts), drops scraps under 20 words. */
@@ -81,6 +89,97 @@ public class StructuredPipeline implements IngestionPipeline {
         return splitter.apply(List.of(doc)).stream()
                 .filter(chunk -> wordCount(chunk.getText()) >= MIN_WORDS_PER_CHUNK)
                 .toList();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Fix C: section detection + References tagging. Adds metadata only: chunk boundaries and the
+    // chunk list stay the same (nothing is filtered here).
+    // ---------------------------------------------------------------------------------------------
+
+    private static final int MAX_HEADING_CHARS = 80;
+    private static final String DEFAULT_SECTION = "body";
+    private static final Set<String> KNOWN_HEADINGS = Set.of(
+            "abstract", "objective", "methods", "results", "discussion", "conclusions",
+            "background", "introduction", "study design", "sample and procedures", "measures",
+            "data analysis", "references", "limitations", "acknowledgments",
+            "author contributions", "supporting information");
+    private static final Set<String> REFERENCE_SECTIONS = Set.of(
+            "references", "acknowledgments", "author contributions", "supporting information");
+    private static final Pattern NUMBERED_HEADING = Pattern.compile("^\\d+(\\.\\d+)*\\s+[A-Z]");
+
+    /** A heading and where it starts in the cleaned text. {@code section} is lowercased. */
+    record Heading(int offset, String section) {}
+
+    /** The cleaned (whitespace-collapsed) text plus the headings found in it, in order. */
+    record CleanedText(String text, List<Heading> headings) {}
+
+    /**
+     * Same result as {@link #clean} on the whole text, but done line by line, so each heading
+     * line's start position in the cleaned text can be recorded.
+     */
+    static CleanedText cleanWithHeadings(String rawText) {
+        StringBuilder sb = new StringBuilder();
+        List<Heading> headings = new ArrayList<>();
+        for (String rawLine : rawText.split("\n")) {
+            String line = clean(rawLine);
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
+            if (isHeading(line)) {
+                headings.add(new Heading(sb.length(), line.toLowerCase(Locale.ROOT)));
+            }
+            sb.append(line);
+        }
+        return new CleanedText(sb.toString(), List.copyOf(headings));
+    }
+
+    /** Short line, and either a known heading starting with a capital, or "3.1 Something". */
+    static boolean isHeading(String line) {
+        if (line.length() > MAX_HEADING_CHARS) {
+            return false;
+        }
+        if (NUMBERED_HEADING.matcher(line).find()) {
+            return true;
+        }
+        return Character.isUpperCase(line.charAt(0))
+                && KNOWN_HEADINGS.contains(line.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Gives each chunk the section of the nearest heading at or before the chunk's start.
+     * A chunk that only reaches a heading near its end keeps the earlier section, so body text
+     * is never labelled as references. Chunks are found in the text in order, from a cursor.
+     */
+    static List<Document> tagSections(List<Document> chunks, List<Heading> headings, String cleanedText) {
+        List<Document> tagged = new ArrayList<>(chunks.size());
+        int cursor = 0;
+        String section = DEFAULT_SECTION;
+        for (Document chunk : chunks) {
+            int start = cleanedText.indexOf(chunk.getText(), cursor);
+            if (start >= 0) {                       // not found (should not happen): keep previous section
+                section = sectionAt(headings, start);
+                cursor = start + 1;
+            }
+            Map<String, Object> metadata = new HashMap<>(chunk.getMetadata());
+            metadata.put("section", section);
+            metadata.put("type", REFERENCE_SECTIONS.contains(section) ? "references" : "body");
+            tagged.add(new Document(chunk.getId(), chunk.getText(), metadata));
+        }
+        return tagged;
+    }
+
+    private static String sectionAt(List<Heading> headings, int offset) {
+        String section = DEFAULT_SECTION;
+        for (Heading heading : headings) {
+            if (heading.offset() > offset) {
+                break;
+            }
+            section = heading.section();
+        }
+        return section;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -421,7 +520,7 @@ public class StructuredPipeline implements IngestionPipeline {
     }
 
     /** Collapses layout whitespace. */
-    private String clean(String text) {
+    private static String clean(String text) {
         return text.replaceAll("\\s+", " ").trim();
     }
 
