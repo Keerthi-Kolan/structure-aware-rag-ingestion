@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Our pipeline. For Phase 0 this is the logic that used to live in ChatService,
@@ -61,7 +62,8 @@ public class StructuredPipeline implements IngestionPipeline {
             log.info("Page furniture removed (template -> pages): {}", furniture.removed());
         }
 
-        String text = clean(joinPages(furniture.pages()));
+        // Fix B.1: runs after furniture removal, so footers can't be glued to body text.
+        String text = clean(joinPages(repairHyphens(furniture.pages())));
         Document doc = new Document(text, Map.of("file_name", pdf.getFilename()));
 
         return splitter.apply(List.of(doc)).stream()
@@ -155,6 +157,104 @@ public class StructuredPipeline implements IngestionPipeline {
     private static boolean isEdgeLine(Line line, Page page) {
         double edge = FURNITURE_EDGE_RATIO * page.height();
         return line.y() <= edge || line.y() >= page.height() - edge;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Fix B.1: hyphenation repair at line breaks
+    // ---------------------------------------------------------------------------------------------
+
+    private static final Pattern REFERENCE_LINE = Pattern.compile("^\\s*\\d+\\.\\s");
+    private static final Pattern EDGE_PUNCTUATION =
+            Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
+
+    /**
+     * Repairs words broken by a line-ending hyphen. The document is its own
+     * dictionary: a word form seen elsewhere in the doc wins over a form seen
+     * nowhere. Numbered reference lines are skipped.
+     * <p>
+     * The first word of the next line is moved onto the end of the current line; the rest of
+     * the next line stays where it is.
+     */
+    static List<Page> repairHyphens(List<Page> pages) {
+        Set<String> docWords = vocabulary(pages);
+        List<Page> repaired = new ArrayList<>(pages.size());
+        for (Page page : pages) {
+            List<Line> lines = new ArrayList<>(page.lines());
+            for (int i = 0; i + 1 < lines.size(); i++) {
+                String current = lines.get(i).text().stripTrailing();
+                String next = lines.get(i + 1).text().strip();
+                if (!current.endsWith("-") || next.isEmpty() || REFERENCE_LINE.matcher(current).find()) {
+                    continue;
+                }
+                String wordA = lastToken(current);
+                wordA = wordA.substring(0, wordA.length() - 1);           // without the '-'
+                if (wordA.isEmpty() || !Character.isLetterOrDigit(wordA.charAt(wordA.length() - 1))) {
+                    continue;                                            // "--", " -", etc.
+                }
+                int space = indexOfWhitespace(next);
+                String wordB = space < 0 ? next : next.substring(0, space);
+                String rest = space < 0 ? "" : next.substring(space).strip();
+
+                char first = wordB.charAt(0);
+                String glued;
+                if (Character.isUpperCase(first) || Character.isDigit(first)) {
+                    glued = current + wordB;                             // "COVID-19", "self-Developed"
+                } else if (Character.isLowerCase(first)) {
+                    String a = trimPunctuation(wordA).toLowerCase(Locale.ROOT);
+                    String b = trimPunctuation(wordB).toLowerCase(Locale.ROOT);
+                    boolean joinedSeen = docWords.contains(a + b);
+                    boolean hyphenatedSeen = docWords.contains(a + "-" + b);
+                    glued = (joinedSeen && !hyphenatedSeen)
+                            ? current.substring(0, current.length() - 1) + wordB   // "hospital"
+                            : current + wordB;                                     // "work-related", "foo-bar"
+                } else {
+                    continue;                                            // next line starts with punctuation
+                }
+
+                lines.set(i, new Line(glued, lines.get(i).y()));
+                if (rest.isEmpty()) {
+                    lines.remove(i + 1);
+                } else {
+                    lines.set(i + 1, new Line(rest, lines.get(i + 1).y()));
+                }
+            }
+            repaired.add(new Page(List.copyOf(lines), page.height()));
+        }
+        return repaired;
+    }
+
+    /** Every whitespace-separated token, lowercased, surrounding punctuation trimmed, inner '-' kept. */
+    private static Set<String> vocabulary(List<Page> pages) {
+        Set<String> words = new HashSet<>();
+        for (Page page : pages) {
+            for (Line line : page.lines()) {
+                for (String token : line.text().split("\\s+")) {
+                    String word = trimPunctuation(token).toLowerCase(Locale.ROOT);
+                    if (!word.isEmpty()) {
+                        words.add(word);
+                    }
+                }
+            }
+        }
+        return words;
+    }
+
+    private static String trimPunctuation(String token) {
+        return EDGE_PUNCTUATION.matcher(token).replaceAll("");
+    }
+
+    private static String lastToken(String line) {
+        String[] tokens = line.split("\\s+");
+        return tokens[tokens.length - 1];
+    }
+
+    private static int indexOfWhitespace(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isWhitespace(s.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ---------------------------------------------------------------------------------------------

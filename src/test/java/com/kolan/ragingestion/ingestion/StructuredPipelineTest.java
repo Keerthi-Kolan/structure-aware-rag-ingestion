@@ -54,6 +54,64 @@ class StructuredPipelineTest {
         assertEquals(5, result.pages().stream().filter(StructuredPipelineTest::hasBanner).count());
     }
 
+    // --- fix B.1: hyphenation repair ---------------------------------------------------------
+
+    @Test
+    void hyphenJoinedWhenJoinedFormSeen() {
+        List<String> out = repair("patients in the hospi-\ntal ward\nThe hospital was full.");
+
+        assertEquals("patients in the hospital", out.get(0));
+        assertFalse(String.join("\n", out).contains("hospi-"));
+    }
+
+    @Test
+    void hyphenKeptWhenCompoundSeen() {
+        List<String> out = repair("high work-\nrelated stress\nOther work-related factors.");
+
+        assertEquals("high work-related", out.get(0));
+    }
+
+    @Test
+    void hyphenKeptWhenNeitherFormSeen() {
+        List<String> out = repair("the foo-\nbar value\nNothing else here.");
+
+        assertEquals("the foo-bar", out.get(0));
+    }
+
+    @Test
+    void hyphenKeptBeforeUppercase() {
+        List<String> out = repair("using self-\nDeveloped tools");
+
+        assertEquals("using self-Developed", out.get(0));
+    }
+
+    @Test
+    void hyphenKeptBeforeDigit() {
+        List<String> out = repair("during COVID-\n19 lockdowns");
+
+        assertEquals("during COVID-19", out.get(0));
+    }
+
+    @Test
+    void referenceLineSkipped() {
+        String input = "1. Getie A, burn-\nout in nurses. doi:10.1/x\nBurnout is common; burnout rises.";
+
+        assertEquals(input, String.join("\n", repair(input)));
+    }
+
+    /** Puts each "\n"-separated line on one page (mid-page positions), repairs, returns the lines. */
+    private static List<String> repair(String text) {
+        List<Line> lines = new ArrayList<>();
+        float y = 300f;
+        for (String line : text.split("\n")) {
+            lines.add(new Line(line, y));
+            y += 12f;
+        }
+        Page page = new Page(List.copyOf(lines), HEIGHT);
+        return StructuredPipeline.repairHyphens(List.of(page)).get(0).lines().stream()
+                .map(Line::text).toList();
+    }
+
     /** {@code total} pages, each with a body line; the first {@code withBanner} also get a footer banner. */
     private static List<Page> pages(int total, int withBanner) {
         List<Page> pages = new ArrayList<>();
