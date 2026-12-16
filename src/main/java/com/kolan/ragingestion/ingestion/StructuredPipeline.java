@@ -62,8 +62,8 @@ public class StructuredPipeline implements IngestionPipeline {
             log.info("Page furniture removed (template -> pages): {}", furniture.removed());
         }
 
-        // Fix B.1: runs after furniture removal, so footers can't be glued to body text.
-        String text = clean(joinPages(repairHyphens(furniture.pages())));
+        // Fix B.2 then B.1: both run after furniture removal, so footers can't be glued to body text.
+        String text = clean(joinPages(repairHyphens(rejoinPages(furniture.pages()))));
         Document doc = new Document(text, Map.of("file_name", pdf.getFilename()));
 
         return splitter.apply(List.of(doc)).stream()
@@ -157,6 +157,71 @@ public class StructuredPipeline implements IngestionPipeline {
     private static boolean isEdgeLine(Line line, Page page) {
         double edge = FURNITURE_EDGE_RATIO * page.height();
         return line.y() <= edge || line.y() >= page.height() - edge;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Fix B.2: rejoin text split across page breaks
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Rejoins sentences cut by a page break. If page N's last line does not end with
+     * '.', '?' or '!', page N+1's first line is pulled up onto page N:
+     * <ul>
+     *   <li>if page N ends with '-', it becomes the next line on page N, so fix B.1 sees an
+     *       ordinary line-break hyphen ("work-" / "related");</li>
+     *   <li>otherwise it is appended to page N's last line with a single space
+     *       ("stress" + "occurs" -> "stress occurs").</li>
+     * </ul>
+     * Pages ending a sentence keep their break.
+     */
+    static List<Page> rejoinPages(List<Page> pages) {
+        List<List<Line>> lines = new ArrayList<>(pages.size());
+        for (Page page : pages) {
+            lines.add(new ArrayList<>(page.lines()));
+        }
+        for (int n = 0; n + 1 < lines.size(); n++) {
+            List<Line> current = lines.get(n);
+            List<Line> next = lines.get(n + 1);
+            int last = lastNonBlank(current);
+            int first = firstNonBlank(next);
+            if (last < 0 || first < 0) {
+                continue;
+            }
+            String tail = current.get(last).text().strip();
+            char end = tail.charAt(tail.length() - 1);
+            if (end == '.' || end == '?' || end == '!') {
+                continue;                                    // sentence ended: keep the break
+            }
+            Line moved = next.remove(first);
+            if (end == '-') {
+                current.add(last + 1, moved);                // let fix B.1 decide the hyphen
+            } else {
+                current.set(last, new Line(tail + " " + moved.text().strip(), current.get(last).y()));
+            }
+        }
+        List<Page> rejoined = new ArrayList<>(pages.size());
+        for (int n = 0; n < pages.size(); n++) {
+            rejoined.add(new Page(List.copyOf(lines.get(n)), pages.get(n).height()));
+        }
+        return rejoined;
+    }
+
+    private static int lastNonBlank(List<Line> lines) {
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            if (!lines.get(i).text().isBlank()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int firstNonBlank(List<Line> lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            if (!lines.get(i).text().isBlank()) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -272,7 +337,7 @@ public class StructuredPipeline implements IngestionPipeline {
         }
     }
 
-    private static String joinPages(List<Page> pages) {
+    static String joinPages(List<Page> pages) {
         StringBuilder sb = new StringBuilder();
         for (Page page : pages) {
             for (Line line : page.lines()) {

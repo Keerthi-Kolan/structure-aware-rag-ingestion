@@ -99,6 +99,53 @@ class StructuredPipelineTest {
         assertEquals(input, String.join("\n", repair(input)));
     }
 
+    // --- fix B.2: rejoin across page breaks --------------------------------------------------
+
+    @Test
+    void rejoinWhenNoSentenceEnd() {
+        String text = stitch(
+                List.of("Nurses report that", "stress"),
+                List.of("occurs in every shift."));
+
+        assertTrue(text.contains("stress occurs"), text);
+    }
+
+    @Test
+    void noRejoinAfterPeriod() {
+        String text = stitch(
+                List.of("This is done."),
+                List.of("Next we measure it."));
+
+        assertTrue(text.contains("This is done.\nNext"), text);
+    }
+
+    @Test
+    void rejoinThenHyphenRepairJoinsWord() {
+        String text = stitch(
+                List.of("Other work-related factors matter.", "Nurses reported high work-"),
+                List.of("related stress levels."));
+
+        assertTrue(text.contains("high work-related"), text);
+        assertFalse(text.contains("work- related"), text);
+    }
+
+    /** Builds one page per list (mid-page positions), then runs B.2, B.1 and the page join. */
+    @SafeVarargs
+    private static String stitch(List<String>... pageTexts) {
+        List<Page> pages = new ArrayList<>();
+        for (List<String> pageText : pageTexts) {
+            List<Line> lines = new ArrayList<>();
+            float y = 300f;
+            for (String line : pageText) {
+                lines.add(new Line(line, y));
+                y += 12f;
+            }
+            pages.add(new Page(List.copyOf(lines), HEIGHT));
+        }
+        return StructuredPipeline.joinPages(
+                StructuredPipeline.repairHyphens(StructuredPipeline.rejoinPages(pages)));
+    }
+
     /** Puts each "\n"-separated line on one page (mid-page positions), repairs, returns the lines. */
     private static List<String> repair(String text) {
         List<Line> lines = new ArrayList<>();
